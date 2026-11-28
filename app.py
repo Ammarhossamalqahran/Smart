@@ -193,6 +193,9 @@ def _role_required(role):
         @wraps(view)
         def wrapped(*args, **kwargs):
             authorized = session.get("role") == role
+            if authorized and role == "doctor" and session.get("doctor_pk"):
+                # A doctor account that was deleted must not keep a live session.
+                authorized = db.session.get(DoctorAccount, session.get("doctor_pk")) is not None
             if authorized and role == "student":
                 student = db.session.get(Student, session.get("student_pk"))
                 authorized = bool(
@@ -391,7 +394,7 @@ def _record_attendance(student_id, data):
     if method == "code":
         try:
             lecture_id = int(data.get("lecture_id", 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             lecture_id = 0
         if not lecture_id:
             return {"ok": False, "message": "Choose a lecture and enter its current code."}
@@ -407,7 +410,7 @@ def _record_attendance(student_id, data):
         payload = data.get("payload")
         try:
             lecture_id = int(payload.get("l")) if isinstance(payload, dict) else 0
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             lecture_id = 0
         if not lecture_id or not validate_token(payload, lecture_id, app.config["QR_HMAC_SECRET"]):
             return {"ok": False, "message": "That QR code has expired or is invalid."}
@@ -971,12 +974,14 @@ def api_active_lectures():
 @app.post("/api/lectures")
 @_role_required("doctor")
 def api_create_lecture():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="invalid_fields", message="Send the lecture details as a JSON object."), 400
     title = str(data.get("title", "")).strip()
     course_code = str(data.get("course_code", "")).strip().upper()
     try:
         duration = int(data.get("duration_minutes", 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         duration = 0
     if not title or len(title) > 140 or not course_code or len(course_code) > 32:
         return jsonify(error="invalid_fields", message="Add a lecture title and course code."), 400
