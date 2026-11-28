@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0c0b">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Student portal — SmartAttend</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='ember-4') }}">
+</head>
+<body class="page-shell" data-page="student" data-authenticated="{{ 'true' if student else 'false' }}" data-csrf="{{ csrf_token() }}">
+  <header class="topbar wrap">
+    <a class="brand" href="{{ url_for('index') }}" aria-label="SmartAttend home">
+      <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span>Smart<span class="brand-light">Attend</span></span>
+    </a>
+    <div class="topbar-actions">
+      {% if student %}<span class="signed-in"><span class="pulse-dot"></span>{{ student.full_name }}</span>{% endif %}
+      <a class="text-link" href="{{ url_for('index') }}">Home</a>
+      {% if student %}<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="text-link button-link" type="submit">Sign out</button></form>{% endif %}
+    </div>
+  </header>
+
+  <main class="wrap portal-main">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}<div class="flash-stack" role="status">{% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}
+    {% endwith %}
+
+    {% if not student %}
+    <section class="auth-layout">
+      <div class="auth-intro">
+        <p class="eyebrow">STUDENT PORTAL</p>
+        <h1>Student<br><span class="gradient-text">sign in</span></h1>
+        <p class="hero-intro">Use your student account to check in to a current lecture.</p>
+        {% if not roster_configured %}
+        <div class="setup-notice"><strong>Student access is waiting for setup</strong><p>The administrator must import the official student roster before accounts can be created or used.</p></div>
+        {% endif %}
+        <div class="auth-aside glass-card compact-card">
+          <span class="mini-orbit" aria-hidden="true">◎</span>
+          <div><strong>Current lecture code</strong><p class="muted">The six-digit code changes every 10 seconds. The QR code changes every 3 seconds.</p></div>
+        </div>
+      </div>
+      <div class="auth-card glass-card">
+        <div class="auth-tabs" role="tablist" aria-label="Student account">
+          <button class="auth-tab active" type="button" data-auth-tab="login" role="tab" aria-selected="true">Sign in</button>
+          <button class="auth-tab" type="button" data-auth-tab="register" role="tab" aria-selected="false">Create account</button>
+        </div>
+        <section class="auth-panel" data-auth-panel="login">
+          <p class="card-kicker">WELCOME BACK</p><h2>Student sign in</h2>
+          <form class="form-stack" method="post" action="{{ url_for('student_login') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label>Student ID or university email<input name="identifier" autocomplete="username" required maxlength="254" placeholder="e.g. 2026A104 or you@university.edu"></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="256" placeholder="Your password"></label>
+            <button class="button button-primary full-button" type="submit">Sign in <span aria-hidden="true">→</span></button>
+          </form>
+        </section>
+        <section class="auth-panel hidden" data-auth-panel="register" hidden>
+          <p class="card-kicker">NEW TO SMARTATTEND?</p><h2>Create your account</h2>
+          {% if roster_configured %}
+          <form class="form-stack" method="post" action="{{ url_for('student_register') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label>Student ID<input name="student_id" autocomplete="off" required maxlength="40" placeholder="University ID"></label>
+            <label>University email<input name="email" type="email" autocomplete="email" required maxlength="254" placeholder="{{ email_hint }}"></label>
+            <label>Password <span class="label-hint">10 characters minimum</span><input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="256" placeholder="Create a password"></label>
+            <button class="button button-primary full-button" type="submit">Create account <span aria-hidden="true">→</span></button>
+          </form>
+          <p class="micro-copy">Your name comes from the official roster.</p>
+          {% else %}
+          <p class="muted">Account registration will open after the official roster has been imported.</p>
+          {% endif %}
+        </section>
+      </div>
+    </section>
+    {% else %}
+    <section class="portal-heading">
+      <div><p class="eyebrow">STUDENT PORTAL</p><h1>Lecture attendance</h1><p class="muted">Choose your current lecture and enter the code shown by your lecturer.</p></div>
+      <div class="connection-pill" id="connection-state"><span class="pulse-dot"></span><span>Connecting…</span></div>
+    </section>
+    <section class="student-grid">
+      <div class="glass-card checkin-card">
+          <div class="section-heading"><div><p class="card-kicker">CHECK IN</p><h2>Enter lecture code</h2></div><span class="scan-frame-icon" aria-hidden="true">01</span></div>
+        <form id="checkin-code-form" class="code-entry-form">
+          <label for="active-lecture-select">Current lecture</label>
+          <select id="active-lecture-select" name="lecture_id" required>
+            <option value="">Loading active lectures…</option>
+          </select>
+          <label for="checkin-code-input">Six-digit code</label>
+          <input id="checkin-code-input" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" placeholder="000000" required aria-describedby="code-help">
+          <p class="micro-copy" id="code-help">Enter the six-digit code currently shown in class. It changes every 10 seconds.</p>
+          <button class="button button-primary full-button" type="submit">Confirm attendance</button>
+        </form>
+        <div class="scan-result" id="scan-result" role="status" aria-live="polite"><span class="result-indicator"></span><span>Waiting for a lecture code.</span></div>
+        <details class="qr-fallback student-qr-fallback">
+          <summary>Having trouble entering the code? Scan the QR instead</summary>
+          <div class="scanner-placeholder" id="scanner-placeholder"><strong>Camera scanner</strong><small>Allow camera access, then point it at the lecturer’s screen.</small></div>
+          <div id="reader" class="reader-frame" aria-label="QR code camera scanner"></div>
+          <button type="button" class="button button-secondary full-button" id="start-qr">Open camera scanner</button>
+          <p class="micro-copy">Camera access requires HTTPS or localhost.</p>
+        </details>
+        <p class="art-credit">Similar: <a href="https://uiverse.io/" rel="noopener">uiverse.io</a> (MIT) · Inspired by: Canva template</p>
+      </div>
+      <aside class="student-side">
+        <div class="glass-card identity-card">
+          <p class="card-kicker">SIGNED IN AS</p>
+          <div class="student-identity"><span class="avatar">{{ student.full_name[:1]|upper }}</span><div><strong>{{ student.full_name }}</strong><small>{{ student.student_id }}</small></div></div>
+          <div class="identity-divider"></div>
+          <div class="identity-detail"><span>University email</span><strong>{{ student.email }}</strong></div>
+        </div>
+        <div class="glass-card notification-card">
+          <div class="card-kicker">CHECK-IN CONFIRMATION</div><h3>Stay in the loop</h3>
+          <p class="muted">Get a browser notification when your attendance is recorded.</p>
+          <button type="button" class="button button-quiet" id="enable-notifications">Enable notifications</button>
+        </div>
+      </aside>
+    </section>
+    {% endif %}
+  </main>
+  <footer class="wrap footer"><span>SMARTATTEND</span><span>Student portal</span></footer>
+  {% if student %}
+  <script src="{{ url_for('static', filename='vendor/html5-qrcode.min.js') }}" defer></script>
+  {% endif %}
+  <script src="{{ url_for('static', filename='app.js', v='polling-1') }}" defer></script>
+</body>
+</html>

@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0c0b">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Doctor dashboard — SmartAttend</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='ember-4') }}">
+</head>
+<body class="page-shell" data-page="doctor" data-authenticated="{{ 'true' if doctor_authenticated else 'false' }}" data-csrf="{{ csrf_token() }}" data-qr-rotation="{{ qr_rotation_seconds }}" data-code-rotation="{{ code_rotation_seconds }}">
+  <header class="topbar wrap">
+    <a class="brand" href="{{ url_for('index') }}" aria-label="SmartAttend home">
+      <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span>Smart<span class="brand-light">Attend</span></span>
+    </a>
+    <div class="topbar-actions">
+      {% if doctor_authenticated %}<span class="signed-in"><span class="pulse-dot"></span>{{ doctor_account.full_name if doctor_account else 'Staff dashboard' }}</span>{% endif %}
+      <a class="text-link" href="{{ url_for('index') }}">Home</a>
+      {% if doctor_authenticated %}<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="text-link button-link" type="submit">Sign out</button></form>{% endif %}
+    </div>
+  </header>
+
+  <main class="wrap portal-main">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}<div class="flash-stack" role="status">{% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}
+    {% endwith %}
+
+    {% if not doctor_authenticated %}
+    <section class="auth-layout doctor-auth-layout">
+      <div class="auth-intro">
+        <p class="eyebrow">DOCTOR PORTAL</p>
+        <h1>Doctor<br><span class="gradient-text">account</span></h1>
+        <p class="hero-intro">Sign in with your email or create a staff account with your name, subject, and bus.</p>
+        <div class="hero-points"><span><i class="point-icon cyan">01</i> Personal sign-in</span><span><i class="point-icon green">02</i> Lecture sessions</span></div>
+      </div>
+      <div class="auth-card glass-card doctor-login-card">
+        <span class="role-symbol doctor-symbol large-symbol" aria-hidden="true">D</span>
+        <div class="auth-tabs" role="tablist" aria-label="Doctor account">
+          <button class="auth-tab active" type="button" data-auth-tab="login" role="tab" aria-selected="true">Sign in</button>
+          <button class="auth-tab" type="button" data-auth-tab="register" role="tab" aria-selected="false">Create account</button>
+        </div>
+        <section class="auth-panel" data-auth-panel="login">
+          <p class="card-kicker">DOCTOR PORTAL</p><h2>Sign in</h2>
+          <form class="form-stack" method="post" action="{{ url_for('doctor_login') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label>Email<input name="email" type="email" autocomplete="username" maxlength="254" placeholder="{{ email_hint }}"></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="256" placeholder="Your password"></label>
+            <button class="button button-primary full-button" type="submit">Sign in</button>
+          </form>
+          {% if doctor_configured %}<p class="micro-copy">Staff password holders can leave the email blank.</p>{% endif %}
+        </section>
+        <section class="auth-panel hidden" data-auth-panel="register" hidden>
+          <p class="card-kicker">NEW DOCTOR ACCOUNT</p><h2>Create account</h2>
+          {% if not registration_open %}
+            <div class="setup-notice"><strong>Account creation is closed</strong><p>Ask the administrator for a single-use registration code.</p></div>
+          {% else %}
+            <form class="form-stack" method="post" action="{{ url_for('doctor_register') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label>Doctor name<input name="full_name" autocomplete="name" required maxlength="120" placeholder="Full name"></label>
+              <label>Subject taught<input name="subject" required maxlength="120" placeholder="e.g. Biology"></label>
+              <label>Bus<input name="bus" required maxlength="80" placeholder="Bus number or route"></label>
+              <label>Email<input name="email" type="email" autocomplete="email" required maxlength="254" placeholder="{{ email_hint }}"></label>
+              <label>Password <span class="label-hint">10 characters minimum</span><input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="256" placeholder="Create a password"></label>
+              <label>Staff registration code<input name="access_code" type="password" autocomplete="off" required maxlength="256" placeholder="Provided by the administrator"></label>
+              <button class="button button-primary full-button" type="submit">Create doctor account</button>
+            </form>
+            <p class="micro-copy">Use the single-use code from the administrator. It does not create an email inbox.</p>
+          {% endif %}
+        </section>
+      </div>
+    </section>
+    {% else %}
+    <section class="portal-heading dashboard-heading">
+      <div><p class="eyebrow">DOCTOR PORTAL</p><h1>{{ doctor_account.full_name if doctor_account else 'Doctor dashboard' }}</h1><p class="muted">{% if doctor_account %}Subject: {{ doctor_account.subject }}{% else %}Manage lecture sessions, attendance, and bus assignments.{% endif %}</p></div>
+      <div class="heading-actions"><button class="button button-quiet" id="enable-doctor-notifications" type="button">Enable alerts</button><div class="connection-pill" id="connection-state"><span class="pulse-dot"></span><span>Connecting…</span></div></div>
+    </section>
+    <section class="dashboard-layout">
+      <aside class="dashboard-sidebar">
+        <div class="glass-card create-card">
+          <div class="section-heading"><div><p class="card-kicker">NEW SESSION</p><h2>Start a lecture</h2></div><span class="create-plus" aria-hidden="true">+</span></div>
+          <form class="form-stack" id="create-lecture-form">
+            <label>Lecture title<input name="title" required maxlength="140" placeholder="e.g. Intro to Data Science"></label>
+            <label>Course code<input name="course_code" required maxlength="32" placeholder="e.g. CS204"></label>
+            <label>Session duration<select name="duration_minutes"><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60" selected>60 minutes</option><option value="90">90 minutes</option><option value="120">2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option></select></label>
+            <button class="button button-primary full-button" type="submit">Start live session <span aria-hidden="true">→</span></button>
+          </form>
+          <p class="micro-copy">Check-in closes automatically when the timer ends.</p>
+        </div>
+        <div class="glass-card history-card">
+          <div class="section-heading"><div><p class="card-kicker">RECENT</p><h3>Lecture sessions</h3></div><span class="session-count" id="lecture-count">0</span></div>
+          <div class="lecture-list" id="lecture-list"><div class="empty-state small-empty">Your sessions will appear here.</div></div>
+        </div>
+      </aside>
+
+      <div class="dashboard-main">
+        <div class="glass-card active-lecture-card" id="active-lecture-card">
+          <div class="active-card-top">
+            <div><p class="card-kicker">SELECTED SESSION</p><h2 id="selected-lecture-title">Choose a lecture</h2><p class="muted" id="selected-lecture-subtitle">Start a session or select one from your list.</p></div>
+            <span class="status-badge" id="lecture-status"><span class="status-dot"></span><span>NO SESSION</span></span>
+          </div>
+          <div class="lecture-detail-grid">
+            <div class="lecture-stats">
+              <div class="stat-tile"><span class="stat-icon cyan-icon" aria-hidden="true">◎</span><div><strong id="present-count">0</strong><small>Present</small></div></div>
+              <div class="stat-tile"><span class="stat-icon green-icon" aria-hidden="true">◌</span><div><strong id="registered-count">0</strong><small>Registered</small></div></div>
+              <div class="stat-tile"><span class="stat-icon violet-icon" aria-hidden="true">◷</span><div><strong id="time-remaining">—</strong><small>Time remaining</small></div></div>
+            </div>
+            <div class="checkin-code-display" id="checkin-code-display">
+              <span class="code-label">SESSION CODE</span>
+              <strong id="checkin-code">------</strong>
+              <span class="code-caption">New code in <b id="code-countdown">{{ code_rotation_seconds }}</b> sec</span>
+              <button class="button button-primary" id="present-code" type="button" disabled>Display code</button>
+            </div>
+          </div>
+          <details class="qr-fallback doctor-qr-fallback" id="doctor-qr-fallback">
+            <summary>Show QR code as an alternative</summary>
+            <div class="qr-display">
+              <div class="qr-image-wrap"><div class="qr-placeholder" id="qr-placeholder"><span>⌗</span><small>Select a live lecture to display its QR</small></div><img id="qr-image" alt="Rotating attendance QR code" hidden></div>
+              <div class="qr-caption"><span class="qr-rotate-dot"></span><span id="qr-caption-text">Rotates every 3 seconds</span><button class="qr-expand-button" id="present-qr" type="button">Full screen QR</button></div>
+            </div>
+          </details>
+          <div class="session-actions"><button class="button button-quiet" id="export-button" type="button" disabled>Download Excel</button><button class="button button-danger" id="close-lecture-button" type="button" disabled>End session</button></div>
+        </div>
+
+        <div class="glass-card roster-card">
+          <div class="roster-heading"><div><p class="card-kicker">LIVE ROSTER</p><h2>Attendance</h2></div><span class="roster-live"><span class="live-indicator"></span> LIVE UPDATES</span></div>
+          <div class="table-scroll"><table class="attendance-table"><thead><tr><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in</th><th>Method</th></tr></thead><tbody id="attendance-rows"><tr><td colspan="5" class="empty-table">Select a lecture to view its roster.</td></tr></tbody></table></div>
+          <div class="roster-footer"><span id="roster-summary">Waiting for a session</span><span class="roster-legend"><i></i> Present <i class="absent-dot"></i> Not checked in</span></div>
+        </div>
+      </div>
+    </section>
+    <section class="glass-card bus-list-card" aria-labelledby="bus-list-title">
+      <div class="bus-list-heading">
+        <div><p class="card-kicker">DOCTOR TRANSPORT</p><h2 id="bus-list-title">Doctor bus list</h2></div>
+        <div class="bus-list-actions">
+          <a class="button button-quiet" href="{{ url_for('download_doctor_assignment_template') }}">Download template</a>
+          <a class="button button-quiet" href="{{ url_for('export_doctor_assignments') }}">Download list</a>
+        </div>
+      </div>
+      <p class="muted bus-list-intro">Add each doctor's name and the bus they will use. Saving an existing name updates its bus.</p>
+      <form class="bus-import-form" method="post" action="{{ url_for('import_doctor_assignments') }}" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="doctor-bus-workbook">Import a completed Excel template (.xlsx)</label>
+        <div><input id="doctor-bus-workbook" name="workbook" type="file" accept=".xlsx" required><button class="button button-quiet" type="submit">Import spreadsheet</button></div>
+      </form>
+      <form class="bus-assignment-form" method="post" action="{{ url_for('save_doctor_assignment') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Doctor name<input name="doctor_name" maxlength="120" required placeholder="Full name"></label>
+        <label>Bus<input name="bus" maxlength="80" required placeholder="Bus number or route"></label>
+        <button class="button button-primary" type="submit">Save doctor</button>
+      </form>
+      <div class="table-scroll">
+        <table class="attendance-table doctor-bus-table">
+          <thead><tr><th>Doctor name</th><th>Bus</th><th>Action</th></tr></thead>
+          <tbody>
+            {% for assignment in doctor_assignments %}
+            <tr>
+              <td>{{ assignment.doctor_name }}</td>
+              <td>{{ assignment.bus }}</td>
+              <td><form method="post" action="{{ url_for('delete_doctor_assignment', assignment_id=assignment.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="table-action" type="submit" aria-label="Remove {{ assignment.doctor_name }}">Remove</button></form></td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="empty-table">No doctors have been added yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="glass-card bus-list-card" aria-labelledby="approved-roster-title">
+      <div class="bus-list-heading">
+        <div><p class="card-kicker">STUDENT ACCESS</p><h2 id="approved-roster-title">Approved student roster</h2></div>
+        <strong class="session-count" aria-label="Approved student count">{{ approved_student_count }}</strong>
+      </div>
+      <p class="muted bus-list-intro">Upload the official student list. Importing a file replaces the current list, so include the full class roster and keep student IDs as text to preserve leading zeros.</p>
+      <div class="bus-list-actions roster-template-action">
+        <a class="button button-quiet" href="{{ url_for('download_student_roster_template') }}">Download template</a>
+      </div>
+      <form class="bus-import-form" method="post" action="{{ url_for('import_approved_students') }}" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="approved-student-workbook">Excel columns: Student ID, Student name, Email</label>
+        <div><input id="approved-student-workbook" name="workbook" type="file" accept=".xlsx" required><button class="button button-primary" type="submit">Replace approved roster</button></div>
+      </form>
+    </section>
+    {% endif %}
+  </main>
+  <footer class="wrap footer"><span>SMARTATTEND</span><span>Doctor portal</span></footer>
+  <script src="{{ url_for('static', filename='app.js', v='polling-1') }}" defer></script>
+</body>
+</html>
