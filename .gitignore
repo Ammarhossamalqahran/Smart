@@ -3,3 +3,8 @@ instance/
 *pycache*/
 *.pyc
 *.sqlite3
+
+# Private seed data (real emails and starter passwords). Never commit.
+seed_accounts.json
+seed_accounts.local.json
+*.local.json

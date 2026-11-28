@@ -4,4 +4,3 @@ instance/
 __pycache__/
 *.pyc
 *.sqlite3
-SmartAttend.zip-*/

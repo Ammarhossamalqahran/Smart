@@ -115,6 +115,11 @@ def create_app():
 
     secret_key = os.getenv("SMARTATTEND_SECRET_KEY")
     if not secret_key:
+        if os.getenv("SMARTATTEND_COOKIE_SECURE", "0").lower() in {"1", "true", "yes"}:
+            raise RuntimeError(
+                "SMARTATTEND_SECRET_KEY must be set when SMARTATTEND_COOKIE_SECURE=1 (production). "
+                "Without it every restart would sign everyone out and change the check-in codes."
+            )
         secret_key = secrets.token_urlsafe(48)
         logger.warning(
             "SMARTATTEND_SECRET_KEY is unset; using a temporary key. Set a persistent, random key before deployment."
@@ -188,6 +193,27 @@ def create_app():
 app = create_app()
 
 
+@app.before_request
+def _force_password_change():
+    """Doctors with a starter password can only change it (or sign out) until they do."""
+    if session.get("role") != "doctor" or not session.get("doctor_pk"):
+        return None
+    if request.endpoint in {"static", "change_password", "logout", "healthz"}:
+        return None
+    doctor = db.session.get(DoctorAccount, session["doctor_pk"])
+    if doctor is None or doctor.disabled:
+        session.clear()
+        if request.path.startswith("/api/"):
+            return jsonify(error="unauthorized"), 401
+        flash("This account is not active. Ask the administrator.", "error")
+        return redirect(url_for("doctor_page"))
+    if doctor.must_change_password:
+        if request.path.startswith("/api/"):
+            return jsonify(error="password_change_required", message="Change your starter password first."), 403
+        return redirect(url_for("change_password"))
+    return None
+
+
 def _role_required(role):
     def decorator(view):
         @wraps(view)
@@ -195,7 +221,8 @@ def _role_required(role):
             authorized = session.get("role") == role
             if authorized and role == "doctor" and session.get("doctor_pk"):
                 # A doctor account that was deleted must not keep a live session.
-                authorized = db.session.get(DoctorAccount, session.get("doctor_pk")) is not None
+                account = db.session.get(DoctorAccount, session.get("doctor_pk"))
+                authorized = account is not None and not account.disabled
             if authorized and role == "student":
                 student = db.session.get(Student, session.get("student_pk"))
                 authorized = bool(
@@ -304,11 +331,38 @@ def _doctor_name(doctor_id):
     return doctor.full_name if doctor else "Staff"
 
 
+def _is_staff_session():
+    """A staff-password session (no doctor account) is the administrator."""
+    return session.get("role") == "doctor" and not session.get("doctor_pk")
+
+
 def _can_manage_lecture(lecture):
-    """Staff-password sessions manage every lecture; a doctor account manages its own."""
-    if not session.get("doctor_pk"):
+    """Staff see every lecture. A doctor account sees only the lectures it started."""
+    if _is_staff_session():
         return True
-    return lecture.doctor_id is None or lecture.doctor_id == session.get("doctor_pk")
+    return lecture.doctor_id is not None and lecture.doctor_id == session.get("doctor_pk")
+
+
+def _staff_required(view):
+    """Administrator-only pages: the roster and the bus list."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not _is_staff_session():
+            if request.path.startswith("/api/"):
+                return jsonify(error="forbidden", message="Only the administrator can do this."), 403
+            flash("Only the administrator can do that.", "error")
+            return redirect(url_for("doctor_page"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def _lecture_or_error(lecture_id):
+    """Return (lecture, None), or (None, error response) when missing or not yours."""
+    lecture = db.session.get(Lecture, lecture_id)
+    # A lecture that belongs to someone else looks the same as a missing one.
+    if not lecture or not _can_manage_lecture(lecture):
+        return None, (jsonify(error="not_found"), 404)
+    return lecture, None
 
 
 def _lecture_roster(lecture):
@@ -495,17 +549,149 @@ def doctor_page():
         qr_rotation_seconds=QR_ROTATION_SECONDS,
         code_rotation_seconds=ROTATION_SECONDS,
         doctor_account=doctor_account,
+        is_staff=_is_staff_session(),
+        managed_doctors=_managed_doctors() if _is_staff_session() else [],
+        new_credentials=session.pop("new_credentials", None) if _is_staff_session() else None,
         approved_student_count=ApprovedStudent.query.count(),
         doctor_assignments=(
             DoctorAssignment.query.order_by(DoctorAssignment.doctor_name.asc()).all()
-            if session.get("role") == "doctor"
+            if _is_staff_session()
             else []
         ),
     )
 
 
+def _managed_doctors():
+    counts = dict(
+        db.session.query(Lecture.doctor_id, db.func.count(Lecture.id))
+        .filter(Lecture.doctor_id.isnot(None))
+        .group_by(Lecture.doctor_id)
+        .all()
+    )
+    doctors = DoctorAccount.query.order_by(DoctorAccount.full_name.asc()).all()
+    return [
+        {
+            "id": d.id,
+            "full_name": d.full_name,
+            "subject": d.subject,
+            "course_code": d.course_code,
+            "email": d.email,
+            "disabled": d.disabled,
+            "must_change_password": d.must_change_password,
+            "lecture_count": counts.get(d.id, 0),
+        }
+        for d in doctors
+    ]
+
+
+def _starter_password():
+    return secrets.token_urlsafe(12)
+
+
+def _show_once(doctor, password, action):
+    """Keep a starter password for exactly one render of the admin page."""
+    session["new_credentials"] = {
+        "full_name": doctor.full_name,
+        "email": doctor.email,
+        "password": password,
+        "action": action,
+    }
+
+
+@app.post("/doctor/admin/doctors")
+@_role_required("doctor")
+@_staff_required
+def admin_create_doctor():
+    full_name = request.form.get("full_name", "").strip()
+    subject = request.form.get("subject", "").strip()
+    course_code = request.form.get("course_code", "").strip().upper()
+    email = request.form.get("email", "").strip().lower()
+    bus = request.form.get("bus", "").strip()
+    if (
+        not full_name or len(full_name) > 120
+        or not subject or len(subject) > 120
+        or not course_code or len(course_code) > 32
+        or len(bus) > 80
+    ):
+        flash("Enter the doctor's name, subject and course code.", "error")
+    elif len(email) > 254 or "@" not in email or not _email_domain_allowed(email):
+        flash("Enter a valid university email address.", "error")
+    elif DoctorAccount.query.filter_by(email=email).first():
+        flash("A doctor with that email already exists.", "error")
+    else:
+        password = _starter_password()
+        doctor = DoctorAccount(
+            full_name=full_name, subject=subject, course_code=course_code,
+            email=email, must_change_password=True,
+        )
+        doctor.set_password(password)
+        db.session.add(doctor)
+        if bus:
+            db.session.add(DoctorAssignment(doctor_name=full_name, bus=bus))
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            flash("A doctor with that email already exists.", "error")
+            return redirect(url_for("doctor_page"))
+        logger.info("Staff created doctor account %s", doctor.id)
+        _show_once(doctor, password, "created")
+    return redirect(url_for("doctor_page") + "#doctor-accounts")
+
+
+@app.post("/doctor/admin/doctors/<int:doctor_id>/reset-password")
+@_role_required("doctor")
+@_staff_required
+def admin_reset_doctor_password(doctor_id):
+    doctor = db.session.get(DoctorAccount, doctor_id)
+    if not doctor:
+        flash("That doctor no longer exists.", "error")
+    else:
+        password = _starter_password()
+        doctor.set_password(password)
+        doctor.must_change_password = True
+        db.session.commit()
+        logger.info("Staff reset the password of doctor account %s", doctor.id)
+        _show_once(doctor, password, "reset")
+    return redirect(url_for("doctor_page") + "#doctor-accounts")
+
+
+@app.post("/doctor/admin/doctors/<int:doctor_id>/toggle-disabled")
+@_role_required("doctor")
+@_staff_required
+def admin_toggle_doctor(doctor_id):
+    doctor = db.session.get(DoctorAccount, doctor_id)
+    if not doctor:
+        flash("That doctor no longer exists.", "error")
+    else:
+        doctor.disabled = not doctor.disabled
+        db.session.commit()
+        logger.info("Staff set doctor account %s disabled=%s", doctor.id, doctor.disabled)
+        flash(f"{doctor.full_name} is now {'disabled' if doctor.disabled else 'enabled'}.", "success")
+    return redirect(url_for("doctor_page") + "#doctor-accounts")
+
+
+@app.post("/doctor/admin/doctors/<int:doctor_id>/delete")
+@_role_required("doctor")
+@_staff_required
+def admin_delete_doctor(doctor_id):
+    doctor = db.session.get(DoctorAccount, doctor_id)
+    if not doctor:
+        flash("That doctor no longer exists.", "error")
+    else:
+        name = doctor.full_name
+        # Keep the doctor's lectures and attendance records; they become administrator-only.
+        Lecture.query.filter_by(doctor_id=doctor.id).update({"doctor_id": None})
+        db.session.delete(doctor)
+        db.session.commit()
+        logger.info("Staff deleted doctor account %s", doctor_id)
+        flash(f"{name} was deleted. Their past lectures are kept and only the administrator can see them.", "success")
+    return redirect(url_for("doctor_page") + "#doctor-accounts")
+
+
 @app.post("/doctor/bus-list")
 @_role_required("doctor")
+@_staff_required
 def save_doctor_assignment():
     doctor_name = request.form.get("doctor_name", "").strip()
     bus = request.form.get("bus", "").strip()
@@ -534,6 +720,7 @@ def save_doctor_assignment():
 
 @app.get("/doctor/student-roster-template.xlsx")
 @_role_required("doctor")
+@_staff_required
 def download_student_roster_template():
     workbook = create_student_roster_template()
     return send_file(
@@ -546,6 +733,7 @@ def download_student_roster_template():
 
 @app.post("/doctor/student-roster/import")
 @_role_required("doctor")
+@_staff_required
 def import_approved_students():
     if request.content_length and request.content_length > 5 * 1024 * 1024:
         flash("The student roster file must be smaller than 5 MB.", "error")
@@ -624,13 +812,18 @@ def import_approved_students():
         flash("The roster spreadsheet has no student rows.", "error")
         return redirect(url_for("doctor_page"))
 
+    taken_emails = {row.email: row.student_id for row in Student.query.all()}
     for student_id, full_name, _email in roster:
-        account = Student.query.filter_by(
-            student_id=student_id,
-            email=_email,
-        ).first()
-        if account:
-            account.full_name = full_name
+        account = Student.query.filter_by(student_id=student_id).first()
+        if not account:
+            continue
+        account.full_name = full_name
+        # A changed email in the new roster must not lock out a registered student.
+        if account.email != _email and taken_emails.get(_email) in (None, student_id):
+            taken_emails.pop(account.email, None)
+            account.email = _email
+            taken_emails[_email] = student_id
+    logger.info("Approved roster replaced with %s rows by staff session", len(roster))
 
     ApprovedStudent.query.delete(synchronize_session=False)
     db.session.add_all(
@@ -650,6 +843,7 @@ def import_approved_students():
 
 @app.post("/doctor/bus-list/import")
 @_role_required("doctor")
+@_staff_required
 def import_doctor_assignments():
     if request.content_length and request.content_length > 5 * 1024 * 1024:
         flash("The spreadsheet must be smaller than 5 MB.", "error")
@@ -717,6 +911,7 @@ def import_doctor_assignments():
 
 @app.post("/doctor/bus-list/<int:assignment_id>/delete")
 @_role_required("doctor")
+@_staff_required
 def delete_doctor_assignment(assignment_id):
     assignment = db.session.get(DoctorAssignment, assignment_id)
     if assignment:
@@ -728,6 +923,7 @@ def delete_doctor_assignment(assignment_id):
 
 @app.get("/doctor/bus-list.xlsx")
 @_role_required("doctor")
+@_staff_required
 def export_doctor_assignments():
     assignments = DoctorAssignment.query.order_by(DoctorAssignment.doctor_name.asc()).all()
     workbook = create_doctor_bus_workbook(assignments)
@@ -741,6 +937,7 @@ def export_doctor_assignments():
 
 @app.get("/doctor/bus-list-template.xlsx")
 @_role_required("doctor")
+@_staff_required
 def download_doctor_assignment_template():
     workbook = create_doctor_bus_workbook([])
     return send_file(
@@ -834,6 +1031,7 @@ def doctor_register():
     full_name = request.form.get("full_name", "").strip()
     subject = request.form.get("subject", "").strip()
     bus = request.form.get("bus", "").strip()
+    course_code = request.form.get("course_code", "").strip().upper()
     email = request.form.get("email", "").strip().lower()
     password = request.form.get("password", "")
     access_code = request.form.get("access_code", "")
@@ -850,8 +1048,9 @@ def doctor_register():
         not full_name or len(full_name) > 120
         or not subject or len(subject) > 120
         or not bus or len(bus) > 80
+        or not course_code or len(course_code) > 32
     ):
-        flash("Enter the doctor's name, subject, and bus.", "error")
+        flash("Enter the doctor's name, subject, course code, and bus.", "error")
         return redirect(url_for("doctor_page"))
     if len(email) > 254 or "@" not in email:
         flash("Enter a valid email address.", "error")
@@ -866,7 +1065,7 @@ def doctor_register():
         flash("That email is already registered. Sign in with it instead.", "error")
         return redirect(url_for("doctor_page"))
 
-    doctor = DoctorAccount(full_name=full_name, subject=subject, email=email)
+    doctor = DoctorAccount(full_name=full_name, subject=subject, course_code=course_code, email=email)
     doctor.set_password(password)
     db.session.add(doctor)
     assignment = next(
@@ -911,7 +1110,7 @@ def doctor_login():
 
     if email:
         doctor = DoctorAccount.query.filter_by(email=email).first()
-        if not doctor or not doctor.check_password(supplied_password):
+        if not doctor or doctor.disabled or not doctor.check_password(supplied_password):
             _is_login_rate_limited(keys, record_failure=True)
             flash("The email or password is incorrect.", "error")
             return redirect(url_for("doctor_page"))
@@ -923,6 +1122,7 @@ def doctor_login():
             flash("Enter your email and password, or use the staff password with email left blank.", "error")
             return redirect(url_for("doctor_page"))
         doctor = None
+        logger.info("Staff-password sign-in from %s", request.remote_addr)
 
     _clear_login_attempts(keys)
     session.clear()
@@ -931,6 +1131,40 @@ def doctor_login():
         session["doctor_pk"] = doctor.id
     session.permanent = True
     return redirect(url_for("doctor_page"))
+
+
+@app.route("/doctor/change-password", methods=["GET", "POST"])
+@_role_required("doctor")
+def change_password():
+    doctor = db.session.get(DoctorAccount, session.get("doctor_pk")) if session.get("doctor_pk") else None
+    if not doctor:
+        flash("The staff password is changed in the server settings, not here.", "error")
+        return redirect(url_for("doctor_page"))
+    if request.method == "POST":
+        keys = _login_keys(f"change:{doctor.id}")
+        current = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        confirm = request.form.get("confirm_password", "")
+        if _is_login_rate_limited(keys):
+            flash(LOGIN_LIMIT_MESSAGE, "error")
+        elif not doctor.check_password(current):
+            _is_login_rate_limited(keys, record_failure=True)
+            flash("Your current password is incorrect.", "error")
+        elif len(new) < 10 or len(new) > 256:
+            flash("Use a new password between 10 and 256 characters.", "error")
+        elif new != confirm:
+            flash("The two new passwords do not match.", "error")
+        elif new == current:
+            flash("Choose a password different from the starter password.", "error")
+        else:
+            doctor.set_password(new)
+            doctor.must_change_password = False
+            db.session.commit()
+            _clear_login_attempts(keys)
+            flash("Password changed.", "success")
+            return redirect(url_for("doctor_page"))
+        return redirect(url_for("change_password"))
+    return render_template("change_password.html", doctor_account=doctor, forced=doctor.must_change_password)
 
 
 @app.post("/logout")
@@ -942,7 +1176,10 @@ def logout():
 @app.get("/api/lectures")
 @_role_required("doctor")
 def api_lectures():
-    lectures = Lecture.query.order_by(Lecture.started_at.desc()).limit(100).all()
+    query = Lecture.query
+    if not _is_staff_session():
+        query = query.filter(Lecture.doctor_id == session.get("doctor_pk"))
+    lectures = query.order_by(Lecture.started_at.desc()).limit(100).all()
     now = utcnow()
     for lecture in lectures:
         if lecture.status == "active" and lecture.ends_at <= now:
@@ -978,7 +1215,9 @@ def api_create_lecture():
     if not isinstance(data, dict):
         return jsonify(error="invalid_fields", message="Send the lecture details as a JSON object."), 400
     title = str(data.get("title", "")).strip()
-    course_code = str(data.get("course_code", "")).strip().upper()
+    doctor = db.session.get(DoctorAccount, session.get("doctor_pk")) if session.get("doctor_pk") else None
+    # A doctor's lectures always use that doctor's own course code.
+    course_code = (doctor.course_code if doctor and doctor.course_code else str(data.get("course_code") or "")).strip().upper()
     try:
         duration = int(data.get("duration_minutes", 0))
     except (TypeError, ValueError, OverflowError):
@@ -1006,11 +1245,9 @@ def api_create_lecture():
 @app.post("/api/lectures/<int:lecture_id>/close")
 @_role_required("doctor")
 def api_close_lecture(lecture_id):
-    lecture = db.session.get(Lecture, lecture_id)
-    if not lecture:
-        return jsonify(error="not_found"), 404
-    if not _can_manage_lecture(lecture):
-        return jsonify(error="not_owner", message="This session belongs to another doctor."), 403
+    lecture, error = _lecture_or_error(lecture_id)
+    if error:
+        return error
     if lecture.status == "active":
         lecture.status = "ended"
         lecture.ends_at = utcnow()
@@ -1021,9 +1258,9 @@ def api_close_lecture(lecture_id):
 @app.get("/api/lectures/<int:lecture_id>/attendance")
 @_role_required("doctor")
 def api_lecture_attendance(lecture_id):
-    lecture = db.session.get(Lecture, lecture_id)
-    if not lecture:
-        return jsonify(error="not_found"), 404
+    lecture, error = _lecture_or_error(lecture_id)
+    if error:
+        return error
     rows = _lecture_roster(lecture)
     return jsonify(lecture=_lecture_summary(lecture), attendance=rows)
 
@@ -1031,9 +1268,9 @@ def api_lecture_attendance(lecture_id):
 @app.get("/api/lectures/<int:lecture_id>/qr.png")
 @_role_required("doctor")
 def api_lecture_qr(lecture_id):
-    lecture = db.session.get(Lecture, lecture_id)
-    if not lecture:
-        return jsonify(error="not_found"), 404
+    lecture, error = _lecture_or_error(lecture_id)
+    if error:
+        return error
     if lecture.status != "active" or lecture.ends_at <= utcnow():
         return jsonify(error="lecture_closed"), 410
     payload = generate_token(lecture.id, app.config["QR_HMAC_SECRET"])
@@ -1048,9 +1285,9 @@ def api_lecture_qr(lecture_id):
 @app.get("/api/lectures/<int:lecture_id>/qr")
 @_role_required("doctor")
 def api_lecture_qr_bundle(lecture_id):
-    lecture = db.session.get(Lecture, lecture_id)
-    if not lecture:
-        return jsonify(error="not_found"), 404
+    lecture, error = _lecture_or_error(lecture_id)
+    if error:
+        return error
     if lecture.status != "active" or lecture.ends_at <= utcnow():
         return jsonify(error="lecture_closed"), 410
     now = time.time()
@@ -1069,9 +1306,9 @@ def api_lecture_qr_bundle(lecture_id):
 @app.get("/api/lectures/<int:lecture_id>/payload")
 @_role_required("doctor")
 def api_lecture_payload(lecture_id):
-    lecture = db.session.get(Lecture, lecture_id)
-    if not lecture:
-        return jsonify(error="not_found"), 404
+    lecture, error = _lecture_or_error(lecture_id)
+    if error:
+        return error
     if lecture.status != "active" or lecture.ends_at <= utcnow():
         return jsonify(error="lecture_closed"), 410
     response = jsonify(payload=generate_token(lecture.id, app.config["QR_HMAC_SECRET"]))
@@ -1082,9 +1319,9 @@ def api_lecture_payload(lecture_id):
 @app.get("/api/lectures/<int:lecture_id>/checkin-code")
 @_role_required("doctor")
 def api_lecture_checkin_code(lecture_id):
-    lecture = db.session.get(Lecture, lecture_id)
-    if not lecture:
-        return jsonify(error="not_found"), 404
+    lecture, error = _lecture_or_error(lecture_id)
+    if error:
+        return error
     if lecture.status != "active" or lecture.ends_at <= utcnow():
         return jsonify(error="lecture_closed"), 410
     now = time.time()
@@ -1100,11 +1337,9 @@ def api_lecture_checkin_code(lecture_id):
 @app.get("/api/lectures/<int:lecture_id>/export.xlsx")
 @_role_required("doctor")
 def api_export_lecture(lecture_id):
-    lecture = db.session.get(Lecture, lecture_id)
-    if not lecture:
-        return jsonify(error="not_found"), 404
-    if not _can_manage_lecture(lecture):
-        return jsonify(error="not_owner", message="This session belongs to another doctor."), 403
+    lecture, error = _lecture_or_error(lecture_id)
+    if error:
+        return error
     workbook = create_attendance_workbook(lecture, _lecture_roster(lecture))
     filename = f"smartattend-{lecture.course_code}-{lecture.id}.xlsx"
     response = make_response(
@@ -1134,6 +1369,16 @@ def api_check_in():
 
 def _ensure_schema():
     """Add columns that newer versions need to an existing SQLite database."""
+    doctor_columns = {column["name"] for column in sa_inspect(db.engine).get_columns("doctor_accounts")}
+    if "course_code" not in doctor_columns:
+        db.session.execute(sa_text("ALTER TABLE doctor_accounts ADD COLUMN course_code VARCHAR(32) NOT NULL DEFAULT ''"))
+        db.session.commit()
+    if "disabled" not in doctor_columns:
+        db.session.execute(sa_text("ALTER TABLE doctor_accounts ADD COLUMN disabled BOOLEAN NOT NULL DEFAULT 0"))
+        db.session.commit()
+    if "must_change_password" not in doctor_columns:
+        db.session.execute(sa_text("ALTER TABLE doctor_accounts ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT 0"))
+        db.session.commit()
     columns = {column["name"] for column in sa_inspect(db.engine).get_columns("lectures")}
     if "doctor_id" not in columns:
         db.session.execute(

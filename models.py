@@ -59,8 +59,14 @@ class DoctorAccount(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     full_name = db.Column(db.String(120), nullable=False)
     subject = db.Column(db.String(120), nullable=False)
+    # The doctor's own course code. Every lecture this doctor starts uses it.
+    course_code = db.Column(db.String(32), nullable=False, default="", server_default="")
     email = db.Column(db.String(254), nullable=False, unique=True, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
+    # Set for accounts created with a starter password. Cleared by /doctor/change-password.
+    must_change_password = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    # A disabled doctor cannot sign in and any open session stops working.
+    disabled = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
     def set_password(self, password):

@@ -674,4 +674,10 @@
       if (audioContext?.state !== 'closed') audioContext?.close();
     });
   }
+
+  // Forms marked data-confirm ask before they submit (delete, reset).
+  document.addEventListener('submit', (event) => {
+    const message = event.target?.dataset?.confirm;
+    if (message && !window.confirm(message)) event.preventDefault();
+  });
 })();

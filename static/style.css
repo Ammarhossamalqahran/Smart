@@ -496,3 +496,17 @@ html, body, .hero-grid { overflow-x: clip; }
   .hero-credit { position: static; order: 5; margin: 0; }
   .portal-card { max-width: none; width: 100%; justify-self: stretch; }
 }
+
+/* Phones: let the time-remaining tile show its full value instead of "59:..." */
+@media (max-width: 430px) {
+  .stat-tile strong { overflow: visible; text-overflow: clip; font-size: 13px; }
+  .stat-tile { padding: 8px 6px; }
+}
+
+/* Administrator: doctor accounts */
+.credentials-notice code { padding: 2px 6px; border-radius: 6px; background: rgba(0,0,0,.35); word-break: break-all; }
+.credentials-notice .starter-password { font-size: 15px; letter-spacing: .04em; }
+.doctor-create-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: end; margin: 14px 0; }
+.row-actions { white-space: nowrap; }
+.row-actions form { display: inline-block; margin-right: 6px; }
+.doctor-accounts-table td, .doctor-accounts-table th { font-size: 12px; }
