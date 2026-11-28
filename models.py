@@ -65,6 +65,8 @@ class DoctorAccount(db.Model):
     password_hash = db.Column(db.String(255), nullable=False)
     # Set for accounts created with a starter password. Cleared by /doctor/change-password.
     must_change_password = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    # A disabled doctor cannot sign in and any open session stops working.
+    disabled = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
     def set_password(self, password):

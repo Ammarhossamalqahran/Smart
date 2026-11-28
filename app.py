@@ -201,7 +201,13 @@ def _force_password_change():
     if request.endpoint in {"static", "change_password", "logout", "healthz"}:
         return None
     doctor = db.session.get(DoctorAccount, session["doctor_pk"])
-    if doctor and doctor.must_change_password:
+    if doctor is None or doctor.disabled:
+        session.clear()
+        if request.path.startswith("/api/"):
+            return jsonify(error="unauthorized"), 401
+        flash("This account is not active. Ask the administrator.", "error")
+        return redirect(url_for("doctor_page"))
+    if doctor.must_change_password:
         if request.path.startswith("/api/"):
             return jsonify(error="password_change_required", message="Change your starter password first."), 403
         return redirect(url_for("change_password"))
@@ -215,7 +221,8 @@ def _role_required(role):
             authorized = session.get("role") == role
             if authorized and role == "doctor" and session.get("doctor_pk"):
                 # A doctor account that was deleted must not keep a live session.
-                authorized = db.session.get(DoctorAccount, session.get("doctor_pk")) is not None
+                account = db.session.get(DoctorAccount, session.get("doctor_pk"))
+                authorized = account is not None and not account.disabled
             if authorized and role == "student":
                 student = db.session.get(Student, session.get("student_pk"))
                 authorized = bool(
@@ -543,6 +550,8 @@ def doctor_page():
         code_rotation_seconds=ROTATION_SECONDS,
         doctor_account=doctor_account,
         is_staff=_is_staff_session(),
+        managed_doctors=_managed_doctors() if _is_staff_session() else [],
+        new_credentials=session.pop("new_credentials", None) if _is_staff_session() else None,
         approved_student_count=ApprovedStudent.query.count(),
         doctor_assignments=(
             DoctorAssignment.query.order_by(DoctorAssignment.doctor_name.asc()).all()
@@ -550,6 +559,134 @@ def doctor_page():
             else []
         ),
     )
+
+
+def _managed_doctors():
+    counts = dict(
+        db.session.query(Lecture.doctor_id, db.func.count(Lecture.id))
+        .filter(Lecture.doctor_id.isnot(None))
+        .group_by(Lecture.doctor_id)
+        .all()
+    )
+    doctors = DoctorAccount.query.order_by(DoctorAccount.full_name.asc()).all()
+    return [
+        {
+            "id": d.id,
+            "full_name": d.full_name,
+            "subject": d.subject,
+            "course_code": d.course_code,
+            "email": d.email,
+            "disabled": d.disabled,
+            "must_change_password": d.must_change_password,
+            "lecture_count": counts.get(d.id, 0),
+        }
+        for d in doctors
+    ]
+
+
+def _starter_password():
+    return secrets.token_urlsafe(12)
+
+
+def _show_once(doctor, password, action):
+    """Keep a starter password for exactly one render of the admin page."""
+    session["new_credentials"] = {
+        "full_name": doctor.full_name,
+        "email": doctor.email,
+        "password": password,
+        "action": action,
+    }
+
+
+@app.post("/doctor/admin/doctors")
+@_role_required("doctor")
+@_staff_required
+def admin_create_doctor():
+    full_name = request.form.get("full_name", "").strip()
+    subject = request.form.get("subject", "").strip()
+    course_code = request.form.get("course_code", "").strip().upper()
+    email = request.form.get("email", "").strip().lower()
+    bus = request.form.get("bus", "").strip()
+    if (
+        not full_name or len(full_name) > 120
+        or not subject or len(subject) > 120
+        or not course_code or len(course_code) > 32
+        or len(bus) > 80
+    ):
+        flash("Enter the doctor's name, subject and course code.", "error")
+    elif len(email) > 254 or "@" not in email or not _email_domain_allowed(email):
+        flash("Enter a valid university email address.", "error")
+    elif DoctorAccount.query.filter_by(email=email).first():
+        flash("A doctor with that email already exists.", "error")
+    else:
+        password = _starter_password()
+        doctor = DoctorAccount(
+            full_name=full_name, subject=subject, course_code=course_code,
+            email=email, must_change_password=True,
+        )
+        doctor.set_password(password)
+        db.session.add(doctor)
+        if bus:
+            db.session.add(DoctorAssignment(doctor_name=full_name, bus=bus))
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            flash("A doctor with that email already exists.", "error")
+            return redirect(url_for("doctor_page"))
+        logger.info("Staff created doctor account %s", doctor.id)
+        _show_once(doctor, password, "created")
+    return redirect(url_for("doctor_page") + "#doctor-accounts")
+
+
+@app.post("/doctor/admin/doctors/<int:doctor_id>/reset-password")
+@_role_required("doctor")
+@_staff_required
+def admin_reset_doctor_password(doctor_id):
+    doctor = db.session.get(DoctorAccount, doctor_id)
+    if not doctor:
+        flash("That doctor no longer exists.", "error")
+    else:
+        password = _starter_password()
+        doctor.set_password(password)
+        doctor.must_change_password = True
+        db.session.commit()
+        logger.info("Staff reset the password of doctor account %s", doctor.id)
+        _show_once(doctor, password, "reset")
+    return redirect(url_for("doctor_page") + "#doctor-accounts")
+
+
+@app.post("/doctor/admin/doctors/<int:doctor_id>/toggle-disabled")
+@_role_required("doctor")
+@_staff_required
+def admin_toggle_doctor(doctor_id):
+    doctor = db.session.get(DoctorAccount, doctor_id)
+    if not doctor:
+        flash("That doctor no longer exists.", "error")
+    else:
+        doctor.disabled = not doctor.disabled
+        db.session.commit()
+        logger.info("Staff set doctor account %s disabled=%s", doctor.id, doctor.disabled)
+        flash(f"{doctor.full_name} is now {'disabled' if doctor.disabled else 'enabled'}.", "success")
+    return redirect(url_for("doctor_page") + "#doctor-accounts")
+
+
+@app.post("/doctor/admin/doctors/<int:doctor_id>/delete")
+@_role_required("doctor")
+@_staff_required
+def admin_delete_doctor(doctor_id):
+    doctor = db.session.get(DoctorAccount, doctor_id)
+    if not doctor:
+        flash("That doctor no longer exists.", "error")
+    else:
+        name = doctor.full_name
+        # Keep the doctor's lectures and attendance records; they become administrator-only.
+        Lecture.query.filter_by(doctor_id=doctor.id).update({"doctor_id": None})
+        db.session.delete(doctor)
+        db.session.commit()
+        logger.info("Staff deleted doctor account %s", doctor_id)
+        flash(f"{name} was deleted. Their past lectures are kept and only the administrator can see them.", "success")
+    return redirect(url_for("doctor_page") + "#doctor-accounts")
 
 
 @app.post("/doctor/bus-list")
@@ -973,7 +1110,7 @@ def doctor_login():
 
     if email:
         doctor = DoctorAccount.query.filter_by(email=email).first()
-        if not doctor or not doctor.check_password(supplied_password):
+        if not doctor or doctor.disabled or not doctor.check_password(supplied_password):
             _is_login_rate_limited(keys, record_failure=True)
             flash("The email or password is incorrect.", "error")
             return redirect(url_for("doctor_page"))
@@ -1235,6 +1372,9 @@ def _ensure_schema():
     doctor_columns = {column["name"] for column in sa_inspect(db.engine).get_columns("doctor_accounts")}
     if "course_code" not in doctor_columns:
         db.session.execute(sa_text("ALTER TABLE doctor_accounts ADD COLUMN course_code VARCHAR(32) NOT NULL DEFAULT ''"))
+        db.session.commit()
+    if "disabled" not in doctor_columns:
+        db.session.execute(sa_text("ALTER TABLE doctor_accounts ADD COLUMN disabled BOOLEAN NOT NULL DEFAULT 0"))
         db.session.commit()
     if "must_change_password" not in doctor_columns:
         db.session.execute(sa_text("ALTER TABLE doctor_accounts ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT 0"))

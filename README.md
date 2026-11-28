@@ -12,6 +12,10 @@ Two doctors, each seeing only their own course (Biology on the left, Chemistry o
 
 ![Two doctors with separate dashboards](docs/screenshots/two-doctors-scoped.png)
 
+The administrator adds doctors and sees each starter password once (demo data):
+
+![Administrator doctor accounts panel](docs/screenshots/admin-doctor-accounts.png)
+
 On a phone:
 
 <img src="docs/screenshots/home-mobile.png" width="240" alt="Home page on a phone"> <img src="docs/screenshots/student-dashboard-mobile.png" width="240" alt="Student dashboard on a phone">
@@ -32,16 +36,17 @@ Everything below is in the code today.
 **Doctors (one subject each)**
 - Each doctor account has its own subject and course code. Every lecture a doctor starts uses that course code, and each lecture has its own rotating codes.
 - A doctor sees and manages only their own lectures: the list, live roster, check-in code, QR code, Excel export and "End session". Another doctor's lecture returns "not found".
-- Accounts are created with a single-use invite code (`python app.py --create-invite "Dr. Sara"`, the doctor then also enters a course code), or in bulk with `seed_accounts.py` (see below). Accounts made by the seed script must change their starter password on first sign-in.
+- Accounts are created by the administrator in the dashboard (no server access needed). The optional ways are a single-use invite code (`python app.py --create-invite "Dr. Sara"`, the doctor then also enters a course code) and the bulk script `seed_accounts.py`. Accounts created by the administrator or the script must change their starter password on first sign-in.
 - Start a lecture with a title and duration (the form offers 30 minutes to 4 hours, the server accepts 1 to 480 minutes). Lectures close themselves when the time is up, or the doctor can end one early.
 - Live roster that refreshes every 3 seconds, with present and registered counts and a countdown.
 - The six-digit code rotates every 10 seconds. The QR code rotates every 3 seconds and is hidden behind "Show QR code as an alternative". Both are HMAC-based.
 - Download the lecture's attendance as Excel (attendance sheet and summary sheet).
-- Change password page.
+- "Change password" button on the dashboard: a doctor can change their own password at any time (current password required), not only at first sign-in.
 - Optional browser notification and sound alert when a student checks in.
 
 **Administrator (staff access code)**
 - Signing in to the doctor portal with the email left blank and `SMARTATTEND_DOCTOR_PASSWORD` gives the administrator view. It sees every doctor's lectures.
+- Doctor accounts panel: add a doctor (name, subject, course code, email, optional bus), see the list with status and lecture count, reset a password, disable or enable an account, delete an account. A random starter password is generated and shown once, only to the administrator. A disabled or deleted doctor loses access immediately. Deleting keeps the doctor's lectures; only the administrator can see them afterwards.
 - Only the administrator can import the approved student roster (Excel template, up to 5,000 rows; it replaces the whole roster and keeps registered students' emails in sync) and manage the doctor-to-bus list (add, import and export as Excel).
 
 **Security measures that exist in the code**
@@ -84,7 +89,7 @@ Open <http://127.0.0.1:5000>. The SQLite database is created automatically at `i
 
 ### First-time setup
 
-1. Create doctor accounts, either with an invite (`python app.py --create-invite "Dr. Sara"`) or in bulk: copy `seed_accounts.example.json` to `seed_accounts.json` (it is gitignored), fill in names, subjects, course codes, emails and generated starter passwords, run `python seed_accounts.py seed_accounts.json`, then delete the file.
+1. Sign in as the administrator and add the doctors in the "Doctor accounts" panel (send each starter password to the doctor privately). Optional alternatives: an invite (`python app.py --create-invite "Dr. Sara"`) or in bulk: copy `seed_accounts.example.json` to `seed_accounts.json` (it is gitignored), fill in names, subjects, course codes, emails and generated starter passwords, run `python seed_accounts.py seed_accounts.json`, then delete the file.
 2. Sign in to the doctor portal (staff password with the email blank, or a doctor account).
 3. Download the roster template, fill in `Student ID`, `Student name` and `Email`, and import it. Keep student IDs as text so leading zeros survive.
 4. Students can now register and check in.
@@ -120,14 +125,14 @@ fly secrets set SMARTATTEND_DOCTOR_PASSWORD="<long random staff access code>"
 fly deploy
 ```
 
-To create the doctor accounts on the server, upload your private `seed_accounts.json` (for example with `fly ssh sftp shell`), run `fly ssh console -C "python seed_accounts.py /data/seed_accounts.json"`, then delete the file from the server.
+Normally you add doctors in the administrator dashboard and need none of this. Optional bulk seeding: upload your private `seed_accounts.json` (for example with `fly ssh sftp shell`), run `fly ssh console -C "python seed_accounts.py /data/seed_accounts.json"`, then delete the file from the server.
 
 Run a single machine with one volume. The Docker image starts Gunicorn with 1 worker and 8 threads. SQLite and the in-memory rate limits both assume one process.
 
 ## Known limits
 
 - Student signup checks the roster, not mailbox ownership. There is no email verification or SSO.
-- Starter passwords are a one-time handover. The staff access code is one shared secret with no per-person audit trail (staff sign-ins are only logged).
+- Starter passwords are shown once on the administrator's screen (kept in the administrator's signed session cookie until the page is shown) and must be passed to the doctor privately. The staff access code is one shared secret with no per-person audit trail (staff sign-ins are only logged).
 - A check-in code can be told to someone outside the room. There is no location or device check.
 - Rate limits are in memory, so they reset on restart.
 - The Docker image runs as root.

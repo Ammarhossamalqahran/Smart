@@ -131,6 +131,54 @@
       </div>
     </section>
     {% if is_staff %}
+    <section class="glass-card bus-list-card" id="doctor-accounts" aria-labelledby="doctor-accounts-title">
+      <div class="bus-list-heading">
+        <div><p class="card-kicker">ADMINISTRATOR</p><h2 id="doctor-accounts-title">Doctor accounts</h2></div>
+        <strong class="session-count" aria-label="Doctor count">{{ managed_doctors|length }}</strong>
+      </div>
+      <p class="muted bus-list-intro">Each doctor gets their own subject and course code and can only see their own lectures. A starter password is generated and shown once; the doctor must change it at first sign-in.</p>
+      {% if new_credentials %}
+      <div class="setup-notice credentials-notice" role="alert">
+        <strong>{{ 'Account created' if new_credentials.action == 'created' else 'Password reset' }} for {{ new_credentials.full_name }}</strong>
+        <p>Email: <code>{{ new_credentials.email }}</code></p>
+        <p>Starter password: <code class="starter-password">{{ new_credentials.password }}</code></p>
+        <p class="micro-copy">This is the only time it is shown. Copy it now and send it to the doctor privately. It cannot be shown again, only reset.</p>
+      </div>
+      {% endif %}
+      <form class="bus-assignment-form doctor-create-form" method="post" action="{{ url_for('admin_create_doctor') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Doctor name<input name="full_name" maxlength="120" required placeholder="Full name"></label>
+        <label>Subject<input name="subject" maxlength="120" required placeholder="e.g. Biology"></label>
+        <label>Course code<input name="course_code" maxlength="32" required placeholder="e.g. BIO101"></label>
+        <label>Email<input name="email" type="email" maxlength="254" required placeholder="{{ email_hint }}"></label>
+        <label>Bus (optional)<input name="bus" maxlength="80" placeholder="Bus number or route"></label>
+        <button class="button button-primary" type="submit">Add doctor</button>
+      </form>
+      <div class="table-scroll">
+        <table class="attendance-table doctor-accounts-table">
+          <thead><tr><th>Doctor</th><th>Subject</th><th>Course</th><th>Email</th><th>Status</th><th>Lectures</th><th>Actions</th></tr></thead>
+          <tbody>
+            {% for d in managed_doctors %}
+            <tr>
+              <td>{{ d.full_name }}</td>
+              <td>{{ d.subject }}</td>
+              <td>{{ d.course_code or '—' }}</td>
+              <td>{{ d.email }}</td>
+              <td>{% if d.disabled %}Disabled{% elif d.must_change_password %}Starter password{% else %}Active{% endif %}</td>
+              <td>{{ d.lecture_count }}</td>
+              <td class="row-actions">
+                <form method="post" action="{{ url_for('admin_reset_doctor_password', doctor_id=d.id) }}" data-confirm="Reset the password for {{ d.full_name }}? The old password stops working."><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="table-action" type="submit">Reset password</button></form>
+                <form method="post" action="{{ url_for('admin_toggle_doctor', doctor_id=d.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="table-action" type="submit">{{ 'Enable' if d.disabled else 'Disable' }}</button></form>
+                <form method="post" action="{{ url_for('admin_delete_doctor', doctor_id=d.id) }}" data-confirm="Delete {{ d.full_name }}? Their lectures are kept but only the administrator can see them."><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="table-action" type="submit">Delete</button></form>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="7" class="empty-table">No doctor accounts yet. Add the first one above.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
     <section class="glass-card bus-list-card" aria-labelledby="bus-list-title">
       <div class="bus-list-heading">
         <div><p class="card-kicker">DOCTOR TRANSPORT</p><h2 id="bus-list-title">Doctor bus list</h2></div>
