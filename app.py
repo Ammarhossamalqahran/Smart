@@ -34,6 +34,7 @@ from flask import (
 )
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from openpyxl import load_workbook
+from werkzeug.middleware.proxy_fix import ProxyFix
 from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text as sa_text
@@ -142,6 +143,10 @@ def create_app():
             if domain.strip()
         ],
     )
+
+    # Behind a host's proxy (Fly.io) the real client address and https come in headers.
+    if os.getenv("SMARTATTEND_BEHIND_PROXY", "0") == "1":
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
     db.init_app(app)
     csrf.init_app(app)
