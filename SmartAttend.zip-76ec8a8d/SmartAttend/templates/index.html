@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0c0b">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>SmartAttend | Attendance</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='ember-4') }}">
+</head>
+<body class="page-shell" data-page="home">
+  <header class="topbar wrap">
+    <a class="brand" href="{{ url_for('index') }}" aria-label="SmartAttend home">
+      <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span>Smart<span class="brand-light">Attend</span></span>
+    </a>
+    <span class="topbar-note">LECTURE ATTENDANCE</span>
+  </header>
+
+  <main class="wrap home-main">
+    <section class="hero-grid">
+      <div class="hero-art" aria-hidden="true"></div>
+      <p class="art-credit hero-credit">Similar: <a href="https://grab3d.com/models/props/glass-prism/" rel="noopener">grab3d.com/models/props/glass-prism</a> (CC0) · Inspired by: Canva template</p>
+      <div class="hero-copy">
+        <p class="eyebrow">SMARTATTEND</p>
+        <h1>Lecture<br><span class="gradient-text">attendance</span></h1>
+        <p class="hero-intro">Sign in to check in to class, or open the staff dashboard to manage a lecture.</p>
+        <div class="hero-points">
+          <span><i class="point-icon cyan">01</i> Student check-in</span>
+          <span><i class="point-icon green">02</i> Staff attendance list</span>
+        </div>
+      </div>
+      <div class="portal-card glass-card">
+        <div class="card-kicker"><span class="live-indicator"></span> GET STARTED</div>
+        <h2>Choose your portal</h2>
+        <p class="muted">Choose a portal to continue.</p>
+        <a class="role-card student-role" href="{{ url_for('student_page') }}">
+          <span class="role-symbol student-symbol" aria-hidden="true">S</span>
+          <span class="role-copy"><strong>Student</strong><small>Sign in and mark attendance</small></span>
+          <span class="arrow" aria-hidden="true">↗</span>
+        </a>
+        <a class="role-card doctor-role" href="{{ url_for('doctor_page') }}">
+          <span class="role-symbol doctor-symbol" aria-hidden="true">D</span>
+          <span class="role-copy"><strong>Doctor</strong><small>Manage sessions and bus assignments</small></span>
+          <span class="arrow" aria-hidden="true">↗</span>
+        </a>
+        <div class="portal-foot">Doctor account registration requires the staff access code.</div>
+      </div>
+    </section>
+
+    <section class="feature-strip" aria-label="SmartAttend features">
+      <div><span class="feature-number">30<span>s</span></span><span class="feature-label">Attendance code</span></div>
+      <div><span class="feature-number">Live</span><span class="feature-label">Attendance list</span></div>
+      <div><span class="feature-number">Excel</span><span class="feature-label">Download reports</span></div>
+    </section>
+  </main>
+
+  <footer class="wrap footer"><span>SMARTATTEND</span><span>Lecture attendance system</span></footer>
+</body>
+</html>
