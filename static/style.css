@@ -496,3 +496,9 @@ html, body, .hero-grid { overflow-x: clip; }
   .hero-credit { position: static; order: 5; margin: 0; }
   .portal-card { max-width: none; width: 100%; justify-self: stretch; }
 }
+
+/* Phones: let the time-remaining tile show its full value instead of "59:..." */
+@media (max-width: 430px) {
+  .stat-tile strong { overflow: visible; text-overflow: clip; font-size: 13px; }
+  .stat-tile { padding: 8px 6px; }
+}

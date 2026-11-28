@@ -8,6 +8,10 @@ Flask + SQLite, polling only (no websockets, no background scheduler). Built to 
 | --- | --- | --- |
 | ![Home page](docs/screenshots/home-desktop.png) | ![Student dashboard](docs/screenshots/student-dashboard-desktop.png) | ![Doctor dashboard](docs/screenshots/doctor-dashboard-desktop.png) |
 
+Two doctors, each seeing only their own course (Biology on the left, Chemistry on the right):
+
+![Two doctors with separate dashboards](docs/screenshots/two-doctors-scoped.png)
+
 On a phone:
 
 <img src="docs/screenshots/home-mobile.png" width="240" alt="Home page on a phone"> <img src="docs/screenshots/student-dashboard-mobile.png" width="240" alt="Student dashboard on a phone">
@@ -25,21 +29,27 @@ Everything below is in the code today.
 - One attendance record per student per lecture (database unique constraint). A second check-in just says you are already present.
 - Optional browser notification after check-in.
 
-**Doctors and staff**
-- Doctor accounts are created with a single-use invite code (`python app.py --create-invite "Dr. Sara"`). Invite codes are stored hashed.
-- A staff password (`SMARTATTEND_DOCTOR_PASSWORD`, email field left blank) signs in without an account and can manage every lecture.
-- Start a lecture with a title, course code and duration (the form offers 30 minutes to 4 hours, the server accepts 1 to 480 minutes). Lectures close themselves when the time is up, or the doctor can end one early.
+**Doctors (one subject each)**
+- Each doctor account has its own subject and course code. Every lecture a doctor starts uses that course code, and each lecture has its own rotating codes.
+- A doctor sees and manages only their own lectures: the list, live roster, check-in code, QR code, Excel export and "End session". Another doctor's lecture returns "not found".
+- Accounts are created with a single-use invite code (`python app.py --create-invite "Dr. Sara"`, the doctor then also enters a course code), or in bulk with `seed_accounts.py` (see below). Accounts made by the seed script must change their starter password on first sign-in.
+- Start a lecture with a title and duration (the form offers 30 minutes to 4 hours, the server accepts 1 to 480 minutes). Lectures close themselves when the time is up, or the doctor can end one early.
 - Live roster that refreshes every 3 seconds, with present and registered counts and a countdown.
 - The six-digit code rotates every 10 seconds. The QR code rotates every 3 seconds and is hidden behind "Show QR code as an alternative". Both are HMAC-based.
-- Download the lecture's attendance as Excel (attendance sheet and summary sheet). Only the doctor who started the lecture, or a staff-password session, can end or export it.
-- Import the approved student roster from an Excel template (up to 5,000 rows). Importing replaces the whole roster.
-- A doctor-to-bus list: add one at a time, or import and export it as Excel.
+- Download the lecture's attendance as Excel (attendance sheet and summary sheet).
+- Change password page.
 - Optional browser notification and sound alert when a student checks in.
+
+**Administrator (staff access code)**
+- Signing in to the doctor portal with the email left blank and `SMARTATTEND_DOCTOR_PASSWORD` gives the administrator view. It sees every doctor's lectures.
+- Only the administrator can import the approved student roster (Excel template, up to 5,000 rows; it replaces the whole roster and keeps registered students' emails in sync) and manage the doctor-to-bus list (add, import and export as Excel).
 
 **Security measures that exist in the code**
 - CSRF protection on every form and API call (Flask-WTF).
 - Passwords hashed with Werkzeug. HttpOnly, SameSite=Lax session cookies, optional Secure flag, 12 hour sessions.
 - Rate limits: 3 failed sign-ins per minute per account, 20 per minute per IP, and 5 wrong check-in codes per minute per student and lecture. These counters live in memory, so they reset on restart and only work with a single worker.
+- Roster and bus list are administrator-only. Doctors cannot read each other's lectures.
+- The app refuses to start with `SMARTATTEND_COOKIE_SECURE=1` and no `SMARTATTEND_SECRET_KEY`.
 - Excel exports escape cells that start with `=`, `+`, `-` or `@`.
 - Security headers including a Content Security Policy, X-Frame-Options and (when cookies are Secure) HSTS.
 - `GET /healthz` for health checks.
@@ -74,8 +84,8 @@ Open <http://127.0.0.1:5000>. The SQLite database is created automatically at `i
 
 ### First-time setup
 
-1. Create a doctor invite: `python app.py --create-invite "Dr. Sara"` and give the printed code to that doctor.
-2. Sign in to the doctor portal (staff password with the email blank, or the new doctor account).
+1. Create doctor accounts, either with an invite (`python app.py --create-invite "Dr. Sara"`) or in bulk: copy `seed_accounts.example.json` to `seed_accounts.json` (it is gitignored), fill in names, subjects, course codes, emails and generated starter passwords, run `python seed_accounts.py seed_accounts.json`, then delete the file.
+2. Sign in to the doctor portal (staff password with the email blank, or a doctor account).
 3. Download the roster template, fill in `Student ID`, `Student name` and `Email`, and import it. Keep student IDs as text so leading zeros survive.
 4. Students can now register and check in.
 
@@ -102,19 +112,42 @@ The repo has a `Dockerfile` and a `fly.toml`. Before the first deploy:
 - Create the `smartattend_data` volume that `fly.toml` mounts at `/data`.
 - Check `SMARTATTEND_ALLOWED_EMAIL_DOMAINS` in `fly.toml` (it is set to `sut.edu.eg`).
 
+Deploy steps:
+
+```bash
+fly secrets set SMARTATTEND_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+fly secrets set SMARTATTEND_DOCTOR_PASSWORD="<long random staff access code>"
+fly deploy
+```
+
+To create the doctor accounts on the server, upload your private `seed_accounts.json` (for example with `fly ssh sftp shell`), run `fly ssh console -C "python seed_accounts.py /data/seed_accounts.json"`, then delete the file from the server.
+
 Run a single machine with one volume. The Docker image starts Gunicorn with 1 worker and 8 threads. SQLite and the in-memory rate limits both assume one process.
 
 ## Known limits
 
 - Student signup checks the roster, not mailbox ownership. There is no email verification or SSO.
-- There is no automated test suite yet.
-- Any doctor account can replace the approved roster.
+- Starter passwords are a one-time handover. The staff access code is one shared secret with no per-person audit trail (staff sign-ins are only logged).
+- A check-in code can be told to someone outside the room. There is no location or device check.
+- Rate limits are in memory, so they reset on restart.
+- The Docker image runs as root.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests cover doctor scoping, administrator-only pages, the forced password change, roster email sync, bad input handling and the seed script. They do not cover the camera/QR scanner or Excel layout.
 
 ## Project layout
 
 - `app.py`: routes, auth, rate limits, roster import, check-in logic
 - `models.py`: SQLAlchemy models
 - `security.py`: rotating HMAC codes and QR tokens
+- `seed_accounts.py`: bulk-create doctor accounts from a private JSON file
+- `tests/`: pytest suite
 - `export_excel.py`: Excel exports and templates
 - `templates/`, `static/`: pages, CSS, JavaScript
 

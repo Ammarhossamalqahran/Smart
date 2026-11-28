@@ -59,6 +59,7 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <label>Doctor name<input name="full_name" autocomplete="name" required maxlength="120" placeholder="Full name"></label>
               <label>Subject taught<input name="subject" required maxlength="120" placeholder="e.g. Biology"></label>
+              <label>Course code<input name="course_code" required maxlength="32" placeholder="e.g. BIO101"></label>
               <label>Bus<input name="bus" required maxlength="80" placeholder="Bus number or route"></label>
               <label>Email<input name="email" type="email" autocomplete="email" required maxlength="254" placeholder="{{ email_hint }}"></label>
               <label>Password <span class="label-hint">10 characters minimum</span><input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="256" placeholder="Create a password"></label>
@@ -72,8 +73,8 @@
     </section>
     {% else %}
     <section class="portal-heading dashboard-heading">
-      <div><p class="eyebrow">DOCTOR PORTAL</p><h1>{{ doctor_account.full_name if doctor_account else 'Doctor dashboard' }}</h1><p class="muted">{% if doctor_account %}Subject: {{ doctor_account.subject }}{% else %}Manage lecture sessions, attendance, and bus assignments.{% endif %}</p></div>
-      <div class="heading-actions"><button class="button button-quiet" id="enable-doctor-notifications" type="button">Enable alerts</button><div class="connection-pill" id="connection-state"><span class="pulse-dot"></span><span>Connecting…</span></div></div>
+      <div><p class="eyebrow">DOCTOR PORTAL</p><h1>{{ doctor_account.full_name if doctor_account else 'Doctor dashboard' }}</h1><p class="muted">{% if doctor_account %}Subject: {{ doctor_account.subject }}{% if doctor_account.course_code %} · Course code: {{ doctor_account.course_code }}{% endif %}{% else %}Administrator view: every doctor's lectures, the student roster, and bus assignments.{% endif %}</p></div>
+      <div class="heading-actions">{% if doctor_account %}<a class="button button-quiet" href="{{ url_for('change_password') }}">Change password</a>{% endif %}<button class="button button-quiet" id="enable-doctor-notifications" type="button">Enable alerts</button><div class="connection-pill" id="connection-state"><span class="pulse-dot"></span><span>Connecting…</span></div></div>
     </section>
     <section class="dashboard-layout">
       <aside class="dashboard-sidebar">
@@ -81,7 +82,7 @@
           <div class="section-heading"><div><p class="card-kicker">NEW SESSION</p><h2>Start a lecture</h2></div><span class="create-plus" aria-hidden="true">+</span></div>
           <form class="form-stack" id="create-lecture-form">
             <label>Lecture title<input name="title" required maxlength="140" placeholder="e.g. Intro to Data Science"></label>
-            <label>Course code<input name="course_code" required maxlength="32" placeholder="e.g. CS204"></label>
+            {% if doctor_account and doctor_account.course_code %}<p class="micro-copy">Course: <strong>{{ doctor_account.course_code }}</strong> · {{ doctor_account.subject }}. Only you can see this course's sessions, attendance and codes.</p>{% else %}<label>Course code<input name="course_code" required maxlength="32" placeholder="e.g. CS204"></label>{% endif %}
             <label>Session duration<select name="duration_minutes"><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60" selected>60 minutes</option><option value="90">90 minutes</option><option value="120">2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option></select></label>
             <button class="button button-primary full-button" type="submit">Start live session <span aria-hidden="true">→</span></button>
           </form>
@@ -129,6 +130,7 @@
         </div>
       </div>
     </section>
+    {% if is_staff %}
     <section class="glass-card bus-list-card" aria-labelledby="bus-list-title">
       <div class="bus-list-heading">
         <div><p class="card-kicker">DOCTOR TRANSPORT</p><h2 id="bus-list-title">Doctor bus list</h2></div>
@@ -181,6 +183,7 @@
         <div><input id="approved-student-workbook" name="workbook" type="file" accept=".xlsx" required><button class="button button-primary" type="submit">Replace approved roster</button></div>
       </form>
     </section>
+    {% endif %}
     {% endif %}
   </main>
   <footer class="wrap footer"><span>SMARTATTEND</span><span>Doctor portal</span></footer>
