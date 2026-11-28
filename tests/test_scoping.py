@@ -115,3 +115,15 @@ def test_bad_json_bodies_rejected(app, two_doctors):
     assert c.post("/api/lectures", json=[1]).status_code == 400
     r = c.post("/api/lectures", data='{"title":"a","duration_minutes":Infinity}', content_type="application/json")
     assert r.status_code == 400
+
+
+def test_doctor_blocked_from_every_admin_route(app, two_doctors):
+    a, *_ = two_doctors
+    c = app.test_client(); login_doctor(c, a)
+    for path in ["/doctor/student-roster-template.xlsx", "/doctor/bus-list.xlsx", "/doctor/bus-list-template.xlsx"]:
+        assert c.get(path).status_code == 302, path
+    for path in ["/doctor/student-roster/import", "/doctor/bus-list/import", "/doctor/bus-list",
+                 "/doctor/bus-list/1/delete"]:
+        assert c.post(path, data={}).status_code == 302, path
+    s = app.test_client(); login_staff(s)
+    assert s.get("/doctor/student-roster-template.xlsx").status_code == 200
