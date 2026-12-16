@@ -1,5 +1,3 @@
-"""Short-lived HMAC tokens used by rotating lecture QR codes."""
-
 import base64
 import hashlib
 import hmac
@@ -19,7 +17,6 @@ def _signature(lecture_id, slot, secret):
 
 
 def generate_token(lecture_id, secret, timestamp=None):
-    """Return a compact token for the current QR rotation slot."""
     timestamp = time.time() if timestamp is None else timestamp
     slot = int(timestamp // QR_ROTATION_SECONDS)
     payload = {
@@ -39,14 +36,12 @@ def _numeric_code(lecture_id, slot, secret):
 
 
 def generate_checkin_code(lecture_id, secret, timestamp=None):
-    """Return the lecture's six-digit code for the current 10-second slot."""
     timestamp = time.time() if timestamp is None else timestamp
     slot = int(timestamp // ROTATION_SECONDS)
     return _numeric_code(lecture_id, slot, secret)
 
 
 def validate_checkin_code(code, lecture_id, secret, timestamp=None):
-    """Accept only the current six-digit code slot."""
     code = str(code or "").strip()
     if len(code) != 6 or not code.isascii() or not code.isdigit():
         return False
@@ -56,7 +51,6 @@ def validate_checkin_code(code, lecture_id, secret, timestamp=None):
 
 
 def validate_token(payload, lecture_id, secret, timestamp=None, grace_slots=0):
-    """Validate a QR payload while its rotation slot is current."""
     try:
         data = json.loads(payload) if isinstance(payload, str) else payload
         if not isinstance(data, dict):
