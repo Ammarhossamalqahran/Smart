@@ -1,5 +1,3 @@
-"""SmartAttend Flask application and real-time attendance server."""
-
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from functools import wraps
@@ -66,7 +64,7 @@ try:
         validate_checkin_code,
         validate_token,
     )
-except ImportError:  # Supports `python app.py` from this directory.
+except ImportError:  
     from export_excel import (
         create_attendance_workbook,
         create_doctor_bus_workbook,
@@ -148,8 +146,6 @@ def create_app():
             if domain.strip()
         ],
     )
-
-    # Behind a host's proxy (Fly.io) the real client address and https come in headers.
     if os.getenv("SMARTATTEND_BEHIND_PROXY", "0") == "1":
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
@@ -220,7 +216,6 @@ def _role_required(role):
         def wrapped(*args, **kwargs):
             authorized = session.get("role") == role
             if authorized and role == "doctor" and session.get("doctor_pk"):
-                # A doctor account that was deleted must not keep a live session.
                 account = db.session.get(DoctorAccount, session.get("doctor_pk"))
                 authorized = account is not None and not account.disabled
             if authorized and role == "student":
@@ -259,13 +254,11 @@ def _approved_student(student_id, email):
 
 
 def _email_hint():
-    """Placeholder address for the sign-in and registration forms."""
     domains = app.config["ALLOWED_EMAIL_DOMAINS"]
     return f"name@{domains[0]}" if domains else "name@university.edu"
 
 
 def _email_domain_allowed(email):
-    """Check an address against the configured university domains."""
     allowed = app.config["ALLOWED_EMAIL_DOMAINS"]
     if not allowed:
         return True
@@ -274,7 +267,6 @@ def _email_domain_allowed(email):
 
 
 def _login_keys(identifier):
-    """Rate-limit one account and, more loosely, one network address."""
     remote = request.remote_addr or "unknown"
     return [f"account:{identifier}", f"ip:{remote}"]
 
@@ -317,7 +309,6 @@ def _unused_invite(code):
 
 
 def _create_invite(note=""):
-    """Create one single-use registration code and return it in clear text."""
     code = secrets.token_urlsafe(9)
     db.session.add(StaffInvite(code_hash=_invite_hash(code), note=str(note or "")[:120]))
     db.session.commit()
@@ -332,19 +323,16 @@ def _doctor_name(doctor_id):
 
 
 def _is_staff_session():
-    """A staff-password session (no doctor account) is the administrator."""
     return session.get("role") == "doctor" and not session.get("doctor_pk")
 
 
 def _can_manage_lecture(lecture):
-    """Staff see every lecture. A doctor account sees only the lectures it started."""
     if _is_staff_session():
         return True
     return lecture.doctor_id is not None and lecture.doctor_id == session.get("doctor_pk")
 
 
 def _staff_required(view):
-    """Administrator-only pages: the roster and the bus list."""
     @wraps(view)
     def wrapped(*args, **kwargs):
         if not _is_staff_session():
@@ -357,7 +345,6 @@ def _staff_required(view):
 
 
 def _lecture_or_error(lecture_id):
-    """Return (lecture, None), or (None, error response) when missing or not yours."""
     lecture = db.session.get(Lecture, lecture_id)
     # A lecture that belongs to someone else looks the same as a missing one.
     if not lecture or not _can_manage_lecture(lecture):
@@ -680,7 +667,6 @@ def admin_delete_doctor(doctor_id):
         flash("That doctor no longer exists.", "error")
     else:
         name = doctor.full_name
-        # Keep the doctor's lectures and attendance records; they become administrator-only.
         Lecture.query.filter_by(doctor_id=doctor.id).update({"doctor_id": None})
         db.session.delete(doctor)
         db.session.commit()
@@ -818,7 +804,6 @@ def import_approved_students():
         if not account:
             continue
         account.full_name = full_name
-        # A changed email in the new roster must not lock out a registered student.
         if account.email != _email and taken_emails.get(_email) in (None, student_id):
             taken_emails.pop(account.email, None)
             account.email = _email
@@ -1391,8 +1376,6 @@ def _ensure_schema():
 with app.app_context():
     db.create_all()
     _ensure_schema()
-
-# Lectures close themselves: every read compares ends_at with the clock, so no timer is needed.
 with app.app_context():
     Lecture.query.filter(Lecture.status == "active", Lecture.ends_at <= utcnow()).update({"status": "ended"})
     db.session.commit()
