@@ -76,7 +76,7 @@ def test_disabled_doctor_cannot_sign_in_and_open_session_dies(app):
     assert live.get("/api/lectures").status_code == 200
     c = app.test_client(); login_staff(c)
     c.post(f"/doctor/admin/doctors/{d}/toggle-disabled")
-    assert live.get("/doctor").status_code == 302      # page: bounced to sign-in, session cleared
+    assert live.get("/doctor").status_code == 302     
     assert live.get("/api/lectures").status_code == 401
     fresh = app.test_client()
     fresh.post("/doctor/login", data={"email": "d@example.test", "password": "doctor-password-1"})
@@ -121,7 +121,6 @@ def test_doctor_can_change_own_password_any_time(app):
     c.post("/doctor/change-password", data={"current_password": "current-password-1", "new_password": "another-password-22", "confirm_password": "another-password-22"})
     with app.app_context():
         assert db.session.get(DoctorAccount, d).check_password("another-password-22")
-    # the old password no longer signs in, the new one does
     x = app.test_client()
     x.post("/doctor/login", data={"email": "own@example.test", "password": "current-password-1"})
     with x.session_transaction() as s:
