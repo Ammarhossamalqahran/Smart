@@ -1,7 +1,4 @@
-"""Database models for SmartAttend."""
-
 from datetime import datetime, timezone
-
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import CheckConstraint, Index, UniqueConstraint
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -10,7 +7,6 @@ db = SQLAlchemy()
 
 
 def utcnow():
-    """Return a naive UTC timestamp (SQLite stores these consistently)."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
