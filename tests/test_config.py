@@ -18,7 +18,7 @@ def test_seed_creates_accounts_that_must_change_password(app, tmp_path):
     f = tmp_path / "seed.json"
     f.write_text(json.dumps([{"full_name": "Dr Seed", "subject": "Physics", "course_code": "phy1",
                               "email": "Seed@Example.test", "password": "starter-password-1", "bus": "Bus 9"}]))
-    seed(str(f)); seed(str(f))  # second run must skip, not duplicate
+    seed(str(f)); seed(str(f)) 
     with app.app_context():
         rows = DoctorAccount.query.filter_by(email="seed@example.test").all()
         assert len(rows) == 1 and rows[0].must_change_password and rows[0].course_code == "PHY1"
