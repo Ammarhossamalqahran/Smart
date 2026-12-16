@@ -1,14 +1,3 @@
-"""Create doctor accounts from a private JSON file.
-
-Usage:
-    python seed_accounts.py /path/to/seed_accounts.json
-
-The file is NOT part of the repo (see .gitignore). Copy `seed_accounts.example.json`,
-fill in real emails and generated passwords, run this once, then delete the file.
-Accounts created here must change their starter password on first sign-in.
-Existing emails are skipped, never overwritten.
-"""
-
 import json
 import sys
 
